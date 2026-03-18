@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+Parent Map
+
+<select id="type" onchange="handleTypeChange()">
+  <option value="elevator">Elevator</option>
+  <option value="sidewalk">Good sidewalk</option>
+  <option value="problem">Problem area</option>
+  <option value="diaper">Diaper station</option>
+</select>
+
++
+Route Mode
+Add Route
+Add Elevator
+Add Diaper Station
