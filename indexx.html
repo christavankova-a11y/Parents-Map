@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Parent Map</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+
+  <style>
+    :root{
+      --bg:#f6f7fb;
+      --card:#ffffff;
+      --text:#1f2937;
+      --muted:#6b7280;
+      --primary:#4CAF50;
+      --danger:#ef4444;
+      --radius:14px;
+    }
+
+    body { margin: 0; font-family: 'Inter','Segoe UI', sans-serif; background:var(--bg); }
+    #map { height: 100vh; }
+
+    .topbar { position: absolute; top: 12px; left: 12px; right: 12px; background: var(--card); border-radius: var(--radius); box-shadow: 0 10px 25px rgba(0,0,0,0.08); padding: 10px; z-index: 1000; display:flex; flex-direction:column; gap:8px; }
+    .row{ display:flex; gap:8px; }
+    select, input { flex:1; padding:10px; border-radius:10px; border:1px solid #e5e7eb; background:#f9fafb; }
+
+    .fab { position:absolute; bottom:20px; right:20px; background:var(--primary); color:white; border:none; border-radius:50%; width:60px; height:60px; font-size:26px; cursor:pointer; z-index:1000; }
+    .route-btn{ position:absolute; bottom:20px; left:20px; background:#3b82f6; color:white; border:none; border-radius:12px; padding:10px 14px; cursor:pointer; z-index:1000; }
+    .add-route-btn{ position:absolute; bottom:100px; left:20px; background:#10b981; color:white; border:none; border-radius:12px; padding:10px 14px; cursor:pointer; z-index:1000; }
+    .add-elevator-btn{ position:absolute; bottom:100px; left:20px; background:#22c55e; color:white; border:none; border-radius:12px; padding:10px 14px; cursor:pointer; z-index:1000; display:none; }
+    .add-diaper-btn{ position:absolute; bottom:100px; left:20px; background:#a855f7; color:white; border:none; border-radius:12px; padding:10px 14px; cursor:pointer; z-index:1000; display:none; }
+
+    .popup-panel{ position:absolute; bottom:0; left:0; right:0; background:white; border-radius:20px 20px 0 0; padding:16px; box-shadow:0 -8px 30px rgba(0,0,0,0.2); max-height:50vh; overflow:auto; display:none; z-index:1001; }
+    .route-card{ background:#f9fafb; padding:12px; border-radius:12px; margin-bottom:10px; box-shadow:0 4px 10px rgba(0,0,0,0.05); }
+    .route-input{ width:100%; padding:6px; border-radius:8px; border:1px solid #ddd; margin-bottom:6px; }
+    .route-actions{ display:flex; gap:6px; }
+    .btn{ flex:1; padding:6px; border:none; border-radius:8px; cursor:pointer; font-size:12px; }
+    .btn-delete{ background:#ef4444; color:white; }
+    .btn-save{ background:#3b82f6; color:white; border:none; border-radius:8px; padding:6px; cursor:pointer; font-size:12px; }
+  </style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="row">
+    <select id="type" onchange="handleTypeChange()">
+      <option value="elevator">Elevator</option>
+      <option value="sidewalk">Good sidewalk</option>
+      <option value="problem">Problem area</option>
+      <option value="diaper">Diaper station</option>
+    </select>
+  </div>
+  <input id="note" placeholder="Note..." />
+</div>
+
+<button class="fab" onclick="enableAdd()">+</button>
+<button class="route-btn" onclick="startRouteMode()">Route Mode</button>
+<button class="add-route-btn" onclick="startRouteMode()">Add Route</button>
+<button class="add-elevator-btn" onclick="enableAdd()">Add Elevator</button>
+<button class="add-diaper-btn" onclick="enableAdd()">Add Diaper Station</button>
+
+<div id="map"></div>
+<div class="popup-panel" id="routesPanel"></div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script>
+  const map = L.map('map').setView([42.6977, 23.3219], 13);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+
+  let adding = false;
+  let routing = false;
+  let routePoints = [];
+  let markers = {};
+
+  let routes = JSON.parse(localStorage.getItem('routes') || '[]');
+  let locations = JSON.parse(localStorage.getItem('locations') || '[]');
+
+  function saveRoutes(){ localStorage.setItem('routes', JSON.stringify(routes)); }
+  function saveLocations(){ localStorage.setItem('locations', JSON.stringify(locations)); }
+
+  function handleTypeChange(){
+    const type = document.getElementById('type').value;
+    document.querySelector('.route-btn').style.display = (type === 'sidewalk' || type === 'problem') ? 'block' : 'none';
+    document.querySelector('.add-route-btn').style.display = (type === 'sidewalk' || type === 'problem') ? 'block' : 'none';
+    document.querySelector('.add-elevator-btn').style.display = (type === 'elevator') ? 'block' : 'none';
+    document.querySelector('.add-diaper-btn').style.display = (type === 'diaper') ? 'block' : 'none';
+  }
+
+  function deleteRoute(index){ routes.splice(index,1); saveRoutes(); showRoutes(); }
+  function updateRouteName(index, value){ routes[index].name = value; saveRoutes(); }
+  function showRoutes(){
+    const panel = document.getElementById('routesPanel');
+    panel.style.display = 'block';
+    panel.innerHTML = '<b style="font-size:16px">Saved routes</b><br><br>';
+    routes.forEach((r, index) => {
+      panel.innerHTML += `
+        <div class="route-card">
+          <input class="route-input" value="${r.name}" id="routeInput${index}" />
+          <div style="font-size:12px; color:#6b7280; margin-bottom:6px;">
+            (${r.a.lat.toFixed(2)}, ${r.a.lng.toFixed(2)}) → (${r.b.lat.toFixed(2)}, ${r.b.lng.toFixed(2)})
+          </div>
+          <div class="route-actions">
+            <button class="btn-save" onclick="saveRouteName(${index})">Enter</button>
+            <button class="btn btn-delete" onclick="deleteRoute(${index})">Delete</button>
+          </div>
+        </div>
+      `;
+    });
+  }
+
+  function saveRouteName(index){
+    const value = document.getElementById(`routeInput${index}`).value;
+    updateRouteName(index, value);
+    document.getElementById('routesPanel').style.display = 'none';
+  }
+
+  function startRouteMode(){ routing = true; routePoints = []; alert('Select point A and B'); }
+
+  function getColor(type){ return { elevator:'#22c55e', sidewalk:'#3b82f6', problem:'#ef4444', diaper:'#a855f7' }[type]; }
+
+  function deleteLocation(id){ locations = locations.filter(l=>l.id!==id); saveLocations(); map.removeLayer(markers[id]); }
+
+  function render(){
+    locations.forEach(loc=>{
+      const m = L.circleMarker([loc.lat,loc.lng],{ radius:8, fillColor:getColor(loc.type), color:'#fff', weight:2 }).addTo(map);
+      m.bindPopup(`<b>${loc.type}</b><br>${loc.note||''}<br><button onclick="deleteLocation('${loc.id}')">Delete</button>`);
+      markers[loc.id]=m;
+    });
+  }
+
+  render();
+  handleTypeChange();
+
+  function enableAdd(){ adding=true; }
+
+  map.on('click', e=>{
+    const type=document.getElementById('type').value;
+    if(adding){
+      const note=document.getElementById('note').value;
+      const loc={ id:Date.now()+'', lat:e.latlng.lat, lng:e.latlng.lng, type, note };
+      locations.push(loc);
+      saveLocations();
+      const m=L.circleMarker(e.latlng,{ radius:8, fillColor:getColor(type), color:'#fff' }).addTo(map);
+      m.bindPopup(type);
+      markers[loc.id]=m;
+      adding=false;
+    }
+    if(routing){
+      routePoints.push(e.latlng);
+      L.marker(e.latlng).addTo(map);
+      if(routePoints.length===2){
+        L.polyline(routePoints,{color:'blue'}).addTo(map);
+        routes.push({ name:'New route', a:routePoints[0], b:routePoints[1] });
+        saveRoutes();
+        showRoutes();
+        routing=false;
+      }
+    }
+  });
+</script>
+
+</body>
+</html>
